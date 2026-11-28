@@ -1,7 +1,8 @@
-"""Generate monochrome Project Documentation PDF, assemble submission directory & ZIP, and audit for secrets."""
+"""Generate comprehensive 10-section monochrome Project Documentation PDF, rebuild submission ZIP from scratch, and run secret-leak audit."""
 
 from __future__ import annotations
 
+import argparse
 import re
 import shutil
 import sys
@@ -15,6 +16,7 @@ from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import inch
 from reportlab.platypus import (
     HRFlowable,
+    KeepTogether,
     PageBreak,
     Paragraph,
     Preformatted,
@@ -25,12 +27,17 @@ from reportlab.platypus import (
 )
 
 ROOT_DIR = Path(__file__).resolve().parent
-SUBMISSION_ROOT = ROOT_DIR / "AI_YouTube_Video_Summarizer_Project"
+V2_ROOT = ROOT_DIR / "AI_YouTube_Video_Summarizer_Project_v2"
+SUBMISSION_ROOT = V2_ROOT / "AI_YouTube_Video_Summarizer_Project"
 SOURCE_DEST = SUBMISSION_ROOT / "Source_Code"
 PDF_DEST_DIR = SUBMISSION_ROOT / "PDF"
 PDF_FILENAME = "AI_YouTube_Video_Summarizer_Project_Documentation.pdf"
 PDF_PATH = PDF_DEST_DIR / PDF_FILENAME
-ZIP_PATH = ROOT_DIR / "AI_YouTube_Video_Summarizer_Project.zip"
+ZIP_PATH = V2_ROOT / "AI_YouTube_Video_Summarizer_Project.zip"
+
+EXISTING_PDF_DIR = ROOT_DIR / "AI_YouTube_Video_Summarizer_Project" / "PDF"
+EXISTING_PDF_PATH = EXISTING_PDF_DIR / PDF_FILENAME
+OLD_ROOT_ZIP = ROOT_DIR / "AI_YouTube_Video_Summarizer_Project.zip"
 
 BLACK = colors.HexColor("#000000")
 WHITE = colors.HexColor("#FFFFFF")
@@ -47,11 +54,19 @@ FORBIDDEN_ZIP_DIRS = {
     "venv",
     "__pycache__",
     ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".vite",
+    ".cache",
+    "coverage",
+    "htmlcov",
     "dist",
 }
 FORBIDDEN_ZIP_FILES = {
     ".env",
     "credentials.json",
+    ".ds_store",
+    "thumbs.db",
 }
 FORBIDDEN_ZIP_EXTS = {
     ".db",
@@ -60,27 +75,6 @@ FORBIDDEN_ZIP_EXTS = {
     ".db-wal",
     ".db-shm",
 }
-
-
-def _draw_page_chrome(canvas, doc) -> None:
-    canvas.saveState()
-    width, height = LETTER
-    canvas.setStrokeColor(GRAY_BORDER)
-    canvas.setLineWidth(0.5)
-    canvas.line(0.65 * inch, 0.48 * inch, width - 0.65 * inch, 0.48 * inch)
-    canvas.setFont("Helvetica", 8)
-    canvas.setFillColor(GRAY_SECONDARY)
-    canvas.drawString(
-        0.65 * inch,
-        0.32 * inch,
-        "AI YouTube Video Summarizer — Technical Project Documentation",
-    )
-    canvas.drawRightString(
-        width - 0.65 * inch,
-        0.32 * inch,
-        f"Page {doc.page}",
-    )
-    canvas.restoreState()
 
 
 def _styled_table(rows: list[list[Paragraph]], col_widths: list[float]) -> Table:
@@ -93,10 +87,10 @@ def _styled_table(rows: list[list[Paragraph]], col_widths: list[float]) -> Table
                 ("BACKGROUND", (0, 1), (-1, -1), WHITE),
                 ("ROWBACKGROUNDS", (0, 1), (-1, -1), [WHITE, OFF_WHITE]),
                 ("GRID", (0, 0), (-1, -1), 0.5, GRAY_BORDER),
-                ("LEFTPADDING", (0, 0), (-1, -1), 8),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 8),
-                ("TOPPADDING", (0, 0), (-1, -1), 6),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+                ("LEFTPADDING", (0, 0), (-1, -1), 7),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+                ("TOPPADDING", (0, 0), (-1, -1), 5),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
                 ("VALIGN", (0, 0), (-1, -1), "TOP"),
             ]
         )
@@ -104,116 +98,170 @@ def _styled_table(rows: list[list[Paragraph]], col_widths: list[float]) -> Table
     return table
 
 
-def generate_documentation_pdf(output_path: Path) -> None:
-    """Create the monochrome 9-section Project Documentation PDF using ReportLab."""
+def _callout_box(title: str, lines: list[str], content_width: float, styles_dict: dict[str, ParagraphStyle]) -> Table:
+    rows = [[Paragraph(title, styles_dict["h2"])]]
+    for line in lines:
+        rows.append([Paragraph(line, styles_dict["body"])])
+    box = Table(rows, colWidths=[content_width])
+    box.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, -1), OFF_WHITE),
+                ("BOX", (0, 0), (-1, -1), 0.75, BLACK),
+                ("LINEBEFORE", (0, 0), (0, -1), 3, BLACK),
+                ("LEFTPADDING", (0, 0), (-1, -1), 12),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 12),
+                ("TOPPADDING", (0, 0), (-1, 0), 7),
+                ("TOPPADDING", (0, 1), (-1, -1), 2),
+                ("BOTTOMPADDING", (0, 0), (-1, -2), 2),
+                ("BOTTOMPADDING", (0, -1), (-1, -1), 8),
+            ]
+        )
+    )
+    return box
+
+
+def generate_documentation_pdf(output_path: Path) -> int:
+    """Create the monochrome 10-section Project Documentation PDF and return total page count."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    page_tracker = {"pages": 0}
+
+    def draw_chrome(canvas, doc) -> None:
+        page_tracker["pages"] = max(page_tracker["pages"], doc.page)
+        canvas.saveState()
+        width, _ = LETTER
+        canvas.setStrokeColor(GRAY_BORDER)
+        canvas.setLineWidth(0.5)
+        canvas.line(0.65 * inch, 0.48 * inch, width - 0.65 * inch, 0.48 * inch)
+        canvas.setFont("Helvetica", 8)
+        canvas.setFillColor(GRAY_SECONDARY)
+        canvas.drawString(
+            0.65 * inch,
+            0.32 * inch,
+            "AI YouTube Video Summarizer — Full-Stack Project Documentation",
+        )
+        canvas.drawRightString(
+            width - 0.65 * inch,
+            0.32 * inch,
+            f"Page {doc.page}",
+        )
+        canvas.restoreState()
+
     doc = SimpleDocTemplate(
         str(output_path),
         pagesize=LETTER,
         leftMargin=0.65 * inch,
         rightMargin=0.65 * inch,
-        topMargin=0.65 * inch,
+        topMargin=0.6 * inch,
         bottomMargin=0.65 * inch,
         title="AI YouTube Video Summarizer — Project Documentation",
-        author="AI YouTube Video Summarizer Engineering",
+        author="Full-Stack Developer",
     )
     content_width = LETTER[0] - 1.3 * inch
-    styles = getSampleStyleSheet()
+    base = getSampleStyleSheet()
 
     cover_title = ParagraphStyle(
         "DocCoverTitle",
-        parent=styles["Title"],
+        parent=base["Title"],
         fontName="Helvetica-Bold",
-        fontSize=22,
-        leading=27,
+        fontSize=21,
+        leading=26,
         textColor=WHITE,
         alignment=0,
     )
     cover_sub = ParagraphStyle(
         "DocCoverSub",
-        parent=styles["Normal"],
+        parent=base["Normal"],
         fontName="Helvetica",
-        fontSize=10.5,
-        leading=15,
+        fontSize=9.5,
+        leading=14,
         textColor=GRAY_BORDER,
     )
     h1 = ParagraphStyle(
         "DocH1",
-        parent=styles["Heading1"],
+        parent=base["Heading1"],
         fontName="Helvetica-Bold",
-        fontSize=13,
-        leading=17,
+        fontSize=12.5,
+        leading=16,
         textColor=BLACK,
-        spaceBefore=14,
-        spaceAfter=6,
+        spaceBefore=12,
+        spaceAfter=4,
     )
     h2 = ParagraphStyle(
         "DocH2",
-        parent=styles["Heading2"],
+        parent=base["Heading2"],
         fontName="Helvetica-Bold",
-        fontSize=10.5,
-        leading=14,
+        fontSize=10,
+        leading=13.5,
         textColor=BLACK,
-        spaceBefore=8,
-        spaceAfter=4,
+        spaceBefore=6,
+        spaceAfter=3,
     )
     body = ParagraphStyle(
         "DocBody",
-        parent=styles["Normal"],
+        parent=base["Normal"],
         fontName="Helvetica",
-        fontSize=9.5,
-        leading=14,
+        fontSize=9.25,
+        leading=13.5,
         textColor=CHARCOAL,
-        spaceAfter=5,
+        spaceAfter=4,
+    )
+    caption = ParagraphStyle(
+        "DocCaption",
+        parent=base["Normal"],
+        fontName="Helvetica",
+        fontSize=8.5,
+        leading=12,
+        textColor=GRAY_SECONDARY,
+        spaceAfter=4,
     )
     bullet = ParagraphStyle(
         "DocBullet",
         parent=body,
-        leftIndent=14,
+        leftIndent=13,
         firstLineIndent=-9,
-        spaceAfter=3.5,
+        spaceAfter=3,
     )
     th = ParagraphStyle(
         "DocTH",
         parent=body,
         fontName="Helvetica-Bold",
-        fontSize=9,
-        leading=12,
+        fontSize=8.75,
+        leading=11.5,
         textColor=WHITE,
         spaceAfter=0,
     )
     td = ParagraphStyle(
         "DocTD",
         parent=body,
-        fontSize=8.75,
-        leading=12.5,
+        fontSize=8.4,
+        leading=11.8,
         textColor=CHARCOAL,
         spaceAfter=0,
     )
     code_style = ParagraphStyle(
         "DocCode",
-        parent=styles["Code"],
+        parent=base["Code"],
         fontName="Courier",
-        fontSize=8.5,
-        leading=12,
+        fontSize=8.2,
+        leading=11.5,
         textColor=CHARCOAL,
-        backColor=OFF_WHITE,
-        borderColor=GRAY_BORDER,
-        borderWidth=0.5,
-        borderPadding=8,
-        spaceBefore=4,
-        spaceAfter=8,
+        leftIndent=0,
+        rightIndent=0,
+        spaceBefore=0,
+        spaceAfter=0,
     )
+    sdict = {"h2": h2, "body": body}
 
     story = []
 
-    # Cover Header Banner
+    # 1. Title Banner & Executive Summary
     banner = Table(
         [
             [Paragraph("AI YouTube Video Summarizer", cover_title)],
             [
                 Paragraph(
-                    "Full-Stack Project Documentation & Architecture Specification<br/>"
+                    "Role: Full-Stack Developer &nbsp;|&nbsp; Release Documentation &amp; Architecture Specification<br/>"
                     f"Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} &nbsp;|&nbsp; "
                     "Design System: Strict Monochrome (#000000 – #F2F2F2)",
                     cover_sub,
@@ -226,199 +274,314 @@ def generate_documentation_pdf(output_path: Path) -> None:
         TableStyle(
             [
                 ("BACKGROUND", (0, 0), (-1, -1), BLACK),
-                ("LEFTPADDING", (0, 0), (-1, -1), 16),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 16),
-                ("TOPPADDING", (0, 0), (-1, 0), 16),
-                ("BOTTOMPADDING", (0, -1), (-1, -1), 16),
-                ("TOPPADDING", (0, 1), (-1, 1), 4),
-                ("BOTTOMPADDING", (0, 0), (-1, 0), 4),
+                ("LEFTPADDING", (0, 0), (-1, -1), 15),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 15),
+                ("TOPPADDING", (0, 0), (-1, 0), 14),
+                ("BOTTOMPADDING", (0, -1), (-1, -1), 14),
+                ("TOPPADDING", (0, 1), (-1, 1), 3),
+                ("BOTTOMPADDING", (0, 0), (-1, 0), 3),
             ]
         )
     )
     story.append(banner)
-    story.append(Spacer(1, 12))
+    story.append(Spacer(1, 10))
 
-    # 1. Project Overview & Objectives
-    story.append(Paragraph("1. Project Overview & Objectives", h1))
-    story.append(HRFlowable(width="100%", thickness=1, color=BLACK, spaceAfter=6))
+    story.append(Paragraph("1. Title Banner & Executive Summary", h1))
+    story.append(HRFlowable(width="100%", thickness=1, color=BLACK, spaceAfter=5))
     story.append(
         Paragraph(
-            "The <b>AI YouTube Video Summarizer</b> is a full-stack web application built to transform "
-            "spoken YouTube content into structured, scannable summaries, clickable timestamp indices, "
-            "exportable reports (.TXT and monochrome .PDF), and transcript-grounded follow-up Q&amp;A threads.",
+            "The <b>AI YouTube Video Summarizer</b> is a production-deployed, full-stack web application "
+            "designed and engineered from the ground up to convert YouTube videos into structured summaries, "
+            "key points, actionable takeaways, clickable timestamp indices, downloadable reports (.TXT and "
+            "monochrome .PDF), and transcript-grounded follow-up Q&amp;A conversations. Built with FastAPI, "
+            "SQLite, Google Gemini (<i>google-genai</i>), React 18, Vite, and Tailwind CSS, the platform "
+            "operates with zero video or audio file downloads and enforces a strict monochrome visual system.",
             body,
         )
     )
-    for obj in [
-        "<b>3-Tier Automatic YouTube Pipeline (Zero Video Downloads):</b> Tier 0 accepts optional manual transcript text; Tier 1 fetches captions via IPv4-forced youtube-transcript-api (4s/8s timeout); Tier 2 automatically hands the YouTube URL directly to Gemini's native FileData video reader if YouTube times out or blocks server IPs.",
-        "<b>Long-Video Resilience:</b> Runs single-pass structured generation up to 45,000 characters and switches automatically to line-aligned, 2.5s-paced map-reduce chunking for massive transcripts.",
-        "<b>Persistent Knowledge Base:</b> Saves every generated summary, source_mode, and conversational Q&amp;A thread inside SQLite with cascade deletion and search filtering.",
-        "<b>Strict Monochrome Accessibility &amp; Cloud Readiness:</b> Enforces a cohesive monochrome palette (#000000, #FFFFFF, #1A1A1A, #6B6B6B, #D9D9D9, #F2F2F2) and ships ready for free hosting via render.yaml and frontend/vercel.json.",
-    ]:
-        story.append(Paragraph(f"&#8226;&nbsp; {obj}", bullet))
+    story.append(Spacer(1, 4))
+    story.append(
+        _callout_box(
+            "Live Deployment & Source Links",
+            [
+                "<b>Live Frontend (Vercel):</b> https://ai-youtube-video-summarizer-two.vercel.app/",
+                "<b>Live Backend API (Render):</b> https://ai-youtube-video-summarizer-l66p.onrender.com",
+                "<b>Interactive API Docs (Swagger):</b> https://ai-youtube-video-summarizer-l66p.onrender.com/docs",
+                "<b>GitHub Repository:</b> https://github.com/shanali90/ai-youtube-video-summarizer",
+                "<b>Keep-Alive Monitor:</b> cron-job.org 10-minute ping to https://ai-youtube-video-summarizer-l66p.onrender.com/api/health",
+            ],
+            content_width,
+            sdict,
+        )
+    )
 
-    # 2. Tech Stack & Free-Tier Gemini API Design
-    story.append(Paragraph("2. Tech Stack & Free-Tier Gemini API Design", h1))
-    story.append(HRFlowable(width="100%", thickness=1, color=BLACK, spaceAfter=6))
+    # 2. Requirements Compliance Matrix
+    story.append(Paragraph("2. Requirements Compliance Matrix", h1))
+    story.append(HRFlowable(width="100%", thickness=1, color=BLACK, spaceAfter=5))
+    matrix_rows = [
+        [Paragraph("Brief Requirement", th), Paragraph("Implementation Details", th), Paragraph("Implemented Files", th)],
+        [Paragraph("6-Page SPA Routing", td), Paragraph("Home (/), Summary (/summary/:id), Ask (/ask &amp; /ask/:id), History (/history), About (/about), 404 (*)", td), Paragraph("frontend/src/App.jsx, frontend/vercel.json, render.yaml", td)],
+        [Paragraph("Strict Monochrome Palette", td), Paragraph("Exclusive use of #000000, #FFFFFF, #1A1A1A, #6B6B6B, #D9D9D9, #F2F2F2 + inverted hover buttons", td), Paragraph("frontend/tailwind.config.js, frontend/src/index.css", td)],
+        [Paragraph("Summary Styles", td), Paragraph("Short, Detailed, and Bullet Points selector pills mapped to dedicated Gemini prompt guidance", td), Paragraph("backend/app/schemas.py, gemini_service.py, HomePage.jsx", td)],
+        [Paragraph("Multi-Language Bonus", td), Paragraph("7 output languages: English, Hindi, Urdu, Spanish, French, Arabic, German", td), Paragraph("HomePage.jsx, gemini_service.py, summarize.py", td)],
+        [Paragraph("Follow-Up Q&amp;A Chat", td), Paragraph("Persistent per-video Q&amp;A grounded in transcripts/notes and native video URI with starter question chips", td), Paragraph("backend/app/routes/chat.py, AskQuestionsPage.jsx", td)],
+        [Paragraph(".TXT &amp; .PDF Export", td), Paragraph("UTF-8 plain-text report &amp; monochrome ReportLab PDF with uharfbuzz + python-bidi Noto fonts (English, Devanagari Hindi, RTL Urdu/Arabic)", td), Paragraph("backend/app/routes/export.py, export_service.py, assets/fonts/, SummaryPage.jsx", td)],
+        [Paragraph("History &amp; Management", td), Paragraph("Newest-first history list, live search (?q=), View/Ask navigation, and inline Delete confirmation", td), Paragraph("backend/app/routes/history.py, database.py, HistoryPage.jsx", td)],
+        [Paragraph("Typed Error Handling", td), Paragraph("Deterministic JSON errors (400/404/422/429/502/503) surfaced in monochrome ErrorBanner", td), Paragraph("backend/app/exceptions.py, client.js, ErrorBanner.jsx", td)],
+        [Paragraph("API Key Safety", td), Paragraph("GEMINI_API_KEY isolated in backend/.env / Render env vars; excluded by .gitignore &amp; ZIP audit", td), Paragraph("backend/app/config.py, .gitignore, package_submission.py", td)],
+        [Paragraph("Zero Video Downloads", td), Paragraph("Caption text extraction &amp; Gemini FileData URI understanding only; zero yt-dlp/pytube binaries", td), Paragraph("youtube_service.py, gemini_service.py", td)],
+    ]
+    story.append(_styled_table(matrix_rows, [1.55 * inch, 2.95 * inch, content_width - 4.5 * inch]))
+
+    # 3. Technology Stack & Free-Tier Architecture
+    story.append(Paragraph("3. Technology Stack & Free-Tier Architecture", h1))
+    story.append(HRFlowable(width="100%", thickness=1, color=BLACK, spaceAfter=5))
     stack_rows = [
-        [Paragraph("Layer", th), Paragraph("Technology", th), Paragraph("Role in System", th)],
-        [Paragraph("Backend API", td), Paragraph("FastAPI 0.165 + Pydantic v2", td), Paragraph("Typed REST endpoints, CORS middleware, lifespan DB initialization, JSON error handlers", td)],
-        [Paragraph("LLM SDK", td), Paragraph("google-genai (&gt;=1.0.0)", td), Paragraph("Official Gemini client (45s timeout) using gemini-3.5-flash-lite with fallback models (gemini-3.8-flash, gemini-3.6-flash, gemini-2.5-flash, gemini-2.0-flash)", td)],
-        [Paragraph("Transcripts", td), Paragraph("youtube-transcript-api (&gt;=1.2.4)", td), Paragraph("Instance API ytt.list() &amp; ytt.fetch().to_raw_data() with manual-English -&gt; auto-English -&gt; any fallback", td)],
-        [Paragraph("Database", td), Paragraph("SQLite (sqlite3, WAL mode)", td), Paragraph("Zero-ORM relational storage for summaries and chat_messages with ON DELETE CASCADE", td)],
-        [Paragraph("Exports", td), Paragraph("ReportLab + UTF-8 TXT", td), Paragraph("Generates downloadable plain-text reports and monochrome PDF summaries", td)],
-        [Paragraph("Frontend", td), Paragraph("React 18 + Vite + Tailwind CSS + React Router v6", td), Paragraph("6-page SPA with Inter font, monochrome tokens, and Lucide icons", td)],
+        [Paragraph("Layer", th), Paragraph("Technology", th), Paragraph("Architecture Purpose", th)],
+        [Paragraph("Backend Framework", td), Paragraph("FastAPI 0.165 + Uvicorn + Pydantic v2", td), Paragraph("REST API endpoints, CORS middleware, lifespan DB initialization, strict request/response schemas", td)],
+        [Paragraph("AI Engine", td), Paragraph("google-genai (&gt;=1.0.0)", td), Paragraph("Primary gemini-3.5-flash-lite with automatic fallback chain: gemini-3.8-flash -&gt; gemini-3.6-flash -&gt; gemini-2.5-flash -&gt; gemini-2.0-flash", td)],
+        [Paragraph("Transcript Engine", td), Paragraph("youtube-transcript-api (&gt;=1.2.4) + httpx", td), Paragraph("IPv4-forced caption retrieval (manual EN -&gt; auto EN -&gt; first available) and YouTube oEmbed metadata lookup", td)],
+        [Paragraph("Persistence", td), Paragraph("SQLite (built-in sqlite3, WAL mode)", td), Paragraph("Zero-ORM relational storage for summaries and chat_messages with ON DELETE CASCADE and auto-migration", td)],
+        [Paragraph("Document Export", td), Paragraph("ReportLab 5.1 + uharfbuzz + python-bidi + Noto Fonts", td), Paragraph("On-demand monochrome summary PDFs (Devanagari/Arabic shaping, RTL wrapping, bundled OFL Noto TTFs) and UTF-8 .TXT downloads", td)],
+        [Paragraph("Frontend SPA", td), Paragraph("React 18 + Vite 6 + Tailwind CSS 3 + React Router v6 + Lucide", td), Paragraph("Responsive 6-page monochrome UI using Inter typography and 120s AbortController timeout protection", td)],
+        [Paragraph("Free Cloud Hosting", td), Paragraph("Render (API) + Vercel (SPA) + cron-job.org", td), Paragraph("Zero-cost production deployment with render.yaml, frontend/vercel.json SPA rewrites, and 10-min keep-alive pings", td)],
     ]
-    story.append(_styled_table(stack_rows, [1.1 * inch, 2.0 * inch, content_width - 3.1 * inch]))
-    story.append(Spacer(1, 6))
+    story.append(_styled_table(stack_rows, [1.3 * inch, 2.05 * inch, content_width - 3.35 * inch]))
+
+    # 4. 3-Tier Automatic YouTube & Gemini Pipeline
+    story.append(PageBreak())
+    story.append(Paragraph("4. 3-Tier Automatic YouTube & Gemini Pipeline", h1))
+    story.append(HRFlowable(width="100%", thickness=1, color=BLACK, spaceAfter=5))
     story.append(
         Paragraph(
-            "<b>Free-Tier Rate-Limit Design:</b> Requests execute through <i>_call_gemini_with_retry()</i>, "
-            "trying the configured primary model first with bounded exponential backoff (1s, 2s) on HTTP 429/503 "
-            "errors before failing over across fallback models and finally returning a clean HTTP 429 notice if exhausted.",
+            "To guarantee reliability across both residential networks and cloud datacenters (where YouTube frequently "
+            "rate-limits or drops scraping traffic) without ever downloading video or audio files, "
+            "<i>POST /api/summarize</i> executes an automatic 3-tier acquisition and summarization pipeline:",
             body,
         )
     )
-
-    # 3. End-to-End Architecture & Data Flow
-    story.append(Paragraph("3. End-to-End Architecture & Data Flow", h1))
-    story.append(HRFlowable(width="100%", thickness=1, color=BLACK, spaceAfter=6))
-    flow_steps = [
-        "<b>Step 1 — URL Validation:</b> <i>youtube_service.extract_video_id()</i> parses watch, youtu.be, shorts, embed, and live URLs using urlparse + regex validation of the exact 11-character video ID.",
-        "<b>Step 2 — 3-Tier Source Acquisition:</b> Tier 0 uses optional <i>manual_transcript</i>; Tier 1 runs IPv4-forced oEmbed (4s) + <i>youtube-transcript-api</i> (4s/8s bounded timeout); if Tier 1 hits <i>YouTubeNetworkError</i> or <i>NoCaptionsError</i>, Tier 2 automatically switches to Gemini's native YouTube URL reader via <i>types.Part(file_data=types.FileData(file_uri=...))</i>.",
-        "<b>Step 3 — Map-Reduce Chunking &amp; Native Video Analysis:</b> Text transcripts &lt;= 45,000 characters execute in one pass (larger transcripts split on line boundaries with 600-char overlap &amp; 2.5s pacing), while Tier 2 extracts structured JSON plus <i>transcript_notes</i> directly via Gemini in 90s timeout mode.",
-        "<b>Step 4 — Structured JSON &amp; Grounded Q&amp;A:</b> Gemini returns validated JSON (short_summary, key_points, main_takeaways, timestamps) stored in SQLite. Follow-up Q&amp;A uses transcript text and/or native video URI + stored <i>transcript_notes</i> with the last 6 chat turns.",
+    tier_rows = [
+        [Paragraph("Tier", th), Paragraph("Trigger Condition", th), Paragraph("Execution Flow &amp; Output", th)],
+        [
+            Paragraph("<b>Tier 1 (Default)</b><br/>IPv4 Transcript + Text Gemini", td),
+            Paragraph("YouTube URL supplied without manual_transcript", td),
+            Paragraph("1. Extract 11-char video_id and query YouTube oEmbed (4s timeout, graceful fallback on timeout).<br/>"
+                      "2. Fetch captions via <i>YouTubeTranscriptApi</i> using <i>_IPv4HTTPAdapter</i> (<i>source_address=('0.0.0.0', 0)</i>, 4s connect / 8s read timeout).<br/>"
+                      "3. Single-pass Gemini JSON call up to 45,000 chars; transcripts &gt; 45,000 chars split on line boundaries (600-char overlap, 2.5s pacing) into Map-Reduce chunks.", td),
+        ],
+        [
+            Paragraph("<b>Tier 2 (Auto-Fallback)</b><br/>Gemini Native YouTube URL", td),
+            Paragraph("Tier 1 raises <i>YouTubeNetworkError</i> (IP block / timeout) or <i>NoCaptionsError</i>", td),
+            Paragraph("1. Seamlessly hands <i>https://www.youtube.com/watch?v={video_id}</i> directly to Gemini via <i>types.Part(file_data=types.FileData(file_uri=...))</i> (90s timeout).<br/>"
+                      "2. Google servers read the video natively with zero scraping and zero local downloads.<br/>"
+                      "3. Returns validated JSON plus <i>video_title</i> and detailed <i>transcript_notes</i> stored with <i>source_mode='youtube_url'</i> for Q&amp;A and exports.", td),
+        ],
+        [
+            Paragraph("<b>Tier 3 (Manual Option)</b><br/>Direct Transcript Paste", td),
+            Paragraph("User expands 'Or paste transcript text directly' on Home", td),
+            Paragraph("1. Bypasses YouTube scraping completely when <i>manual_transcript</i> is provided.<br/>"
+                      "2. <i>normalize_manual_transcript()</i> preserves existing [MM:SS] markers or synthesizes timestamps.<br/>"
+                      "3. Runs full Gemini summarization, saves <i>source_mode='manual'</i>, and enables Q&amp;A + .TXT/.PDF export.", td),
+        ],
     ]
-    for fs in flow_steps:
-        story.append(Paragraph(f"&#8226;&nbsp; {fs}", bullet))
+    story.append(_styled_table(tier_rows, [1.45 * inch, 1.55 * inch, content_width - 3.0 * inch]))
 
-    # 4. SQLite Database Schema
-    story.append(Paragraph("4. SQLite Database Schema", h1))
-    story.append(HRFlowable(width="100%", thickness=1, color=BLACK, spaceAfter=6))
+    # 5. Database Schema
+    story.append(Paragraph("5. Database Schema", h1))
+    story.append(HRFlowable(width="100%", thickness=1, color=BLACK, spaceAfter=5))
     story.append(
         Paragraph(
-            "Database connections enable <i>PRAGMA foreign_keys = ON</i> and <i>PRAGMA journal_mode = WAL</i> for safe concurrent reads and automatic cleanup of chat threads when a summary is deleted.",
+            "SQLite connections enable <i>PRAGMA foreign_keys = ON</i> and <i>PRAGMA journal_mode = WAL</i>. "
+            "On startup, <i>init_db()</i> inspects <i>PRAGMA table_info(summaries)</i> and runs forward-compatible "
+            "migrations (adding <i>source_mode</i> if absent on older databases).",
             body,
         )
     )
     schema_rows = [
-        [Paragraph("Table", th), Paragraph("Key Columns & Types", th), Paragraph("Constraints & Purpose", th)],
+        [Paragraph("Table", th), Paragraph("Columns &amp; SQL Types", th), Paragraph("Keys, Indexes &amp; Purpose", th)],
         [
             Paragraph("<b>summaries</b>", td),
-            Paragraph("id INTEGER PK, video_id TEXT, youtube_url TEXT, title TEXT, thumbnail_url TEXT, style TEXT, language TEXT, transcript_text TEXT, transcript_json TEXT, short_summary TEXT, key_points_json TEXT, main_takeaways_json TEXT, timestamps_json TEXT, created_at TEXT", td),
-            Paragraph("Primary record per summarization run; stores raw timestamped transcript for future Q&amp;A and structured JSON payloads.", td),
+            Paragraph("id INTEGER PK AUTOINCREMENT, video_id TEXT, youtube_url TEXT, title TEXT, thumbnail_url TEXT, style TEXT, language TEXT DEFAULT 'English', source_mode TEXT DEFAULT 'transcript', transcript_text TEXT, transcript_json TEXT, short_summary TEXT, key_points_json TEXT, main_takeaways_json TEXT, timestamps_json TEXT, created_at TEXT", td),
+            Paragraph("Indexed by <i>idx_summaries_created_at (created_at DESC)</i>. Stores structured summary fields, timestamps, <i>source_mode</i> ('transcript' | 'youtube_url' | 'manual'), and transcript notes for Q&amp;A.", td),
         ],
         [
             Paragraph("<b>chat_messages</b>", td),
-            Paragraph("id INTEGER PK, summary_id INTEGER, role TEXT ('user' | 'assistant'), content TEXT, created_at TEXT", td),
-            Paragraph("REFERENCES summaries(id) ON DELETE CASCADE; indexed by (summary_id, id ASC) for ordered conversation replay.", td),
+            Paragraph("id INTEGER PK AUTOINCREMENT, summary_id INTEGER NOT NULL, role TEXT ('user' | 'assistant'), content TEXT, created_at TEXT", td),
+            Paragraph("Foreign key <i>summary_id REFERENCES summaries(id) ON DELETE CASCADE</i>; indexed by <i>idx_chat_messages_summary_id (summary_id, id ASC)</i> for ordered chat replay.", td),
         ],
     ]
-    story.append(_styled_table(schema_rows, [1.1 * inch, 3.0 * inch, content_width - 4.1 * inch]))
+    story.append(_styled_table(schema_rows, [1.22 * inch, 2.98 * inch, content_width - 4.2 * inch]))
 
-    # 5. Complete REST API Endpoint Reference
-    story.append(PageBreak())
-    story.append(Paragraph("5. Complete REST API Endpoint Reference", h1))
-    story.append(HRFlowable(width="100%", thickness=1, color=BLACK, spaceAfter=6))
+    # 6. Complete REST API Reference
     api_rows = [
-        [Paragraph("Method & Path", th), Paragraph("Status", th), Paragraph("Behavior & Payload", th)],
-        [Paragraph("GET /api/health", td), Paragraph("200", td), Paragraph("Returns service status and configured primary GEMINI_MODEL.", td)],
-        [Paragraph("POST /api/summarize", td), Paragraph("201", td), Paragraph("Accepts {url, style, language}; validates URL, fetches transcript/oEmbed, runs Gemini, saves &amp; returns SummaryResponse.", td)],
-        [Paragraph("GET /api/history?q=", td), Paragraph("200", td), Paragraph("Lists saved summaries newest-first; optional query filters title and short_summary.", td)],
-        [Paragraph("GET /api/summaries/{id}", td), Paragraph("200 / 404", td), Paragraph("Returns full SummaryResponse including key points, takeaways, and timestamps.", td)],
-        [Paragraph("DELETE /api/summaries/{id}", td), Paragraph("204 / 404", td), Paragraph("Deletes summary and cascades deletion to linked chat_messages.", td)],
-        [Paragraph("GET /api/summaries/{id}/chat", td), Paragraph("200 / 404", td), Paragraph("Returns chronological list of ChatMessageResponse objects.", td)],
-        [Paragraph("POST /api/summaries/{id}/ask", td), Paragraph("200 / 404", td), Paragraph("Accepts {question}; runs transcript-grounded Q&amp;A, persists both turns, returns AskResponse.", td)],
-        [Paragraph("GET /api/summaries/{id}/export?format=txt|pdf", td), Paragraph("200 / 404", td), Paragraph("Downloads UTF-8 .txt or monochrome ReportLab .pdf with Content-Disposition attachment.", td)],
+        [Paragraph("Method &amp; Endpoint", th), Paragraph("Status", th), Paragraph("Request / Response Behavior", th)],
+        [Paragraph("GET /", td), Paragraph("200", td), Paragraph("Root probe returning {'service': 'AI YouTube Video Summarizer API', 'status': 'ok'}.", td)],
+        [Paragraph("GET /api/health", td), Paragraph("200", td), Paragraph("Keep-alive &amp; readiness check (~73B) returning status, model, and api_key_configured.", td)],
+        [Paragraph("POST /api/summarize", td), Paragraph("201", td), Paragraph("Accepts {url?, style, language, manual_transcript?}; executes 3-tier pipeline, saves to SQLite, returns SummaryResponse.", td)],
+        [Paragraph("GET /api/history?q=", td), Paragraph("200", td), Paragraph("Returns SummaryListItem[] ordered newest-first; optional ?q= filters title and short_summary.", td)],
+        [Paragraph("GET /api/summaries/{id}", td), Paragraph("200 / 404", td), Paragraph("Returns complete SummaryResponse (summary, key_points, main_takeaways, clickable timestamps).", td)],
+        [Paragraph("DELETE /api/summaries/{id}", td), Paragraph("204 / 404", td), Paragraph("Deletes summary record and cascades deletion to all associated chat_messages.", td)],
+        [Paragraph("GET /api/summaries/{id}/chat", td), Paragraph("200 / 404", td), Paragraph("Returns ordered ChatMessageResponse[] conversation history for the video.", td)],
+        [Paragraph("POST /api/summaries/{id}/ask", td), Paragraph("200 / 404", td), Paragraph("Accepts {question}; answers via transcript notes + FileData URI (when source_mode='youtube_url'), saves both turns.", td)],
+        [Paragraph("GET /api/summaries/{id}/export?format=txt|pdf", td), Paragraph("200 / 404", td), Paragraph("Streams UTF-8 .txt or monochrome ReportLab .pdf with Content-Disposition attachment header.", td)],
     ]
-    story.append(_styled_table(api_rows, [2.25 * inch, 0.75 * inch, content_width - 3.0 * inch]))
+    story.append(
+        KeepTogether(
+            [
+                Paragraph("6. Complete REST API Reference", h1),
+                HRFlowable(width="100%", thickness=1, color=BLACK, spaceAfter=5),
+                _styled_table(api_rows, [2.3 * inch, 0.7 * inch, content_width - 3.0 * inch]),
+            ]
+        )
+    )
 
-    # 6. 6-Page Monochrome UI & Feature Breakdown
-    story.append(Paragraph("6. 6-Page Monochrome UI & Feature Breakdown", h1))
-    story.append(HRFlowable(width="100%", thickness=1, color=BLACK, spaceAfter=6))
+    # 7. 6-Page Monochrome UI & Feature Breakdown
+    story.append(PageBreak())
+    story.append(Paragraph("7. 6-Page Monochrome UI & Feature Breakdown", h1))
+    story.append(HRFlowable(width="100%", thickness=1, color=BLACK, spaceAfter=5))
     story.append(
         Paragraph(
-            "Every screen uses <i>Inter</i> typography with high-contrast monochrome inversion: primary buttons use #000000 background / #FFFFFF text and invert on hover to #FFFFFF background / #000000 text with a 1px #000000 border.",
+            "Every screen uses <i>Inter</i> font (fallback <i>Poppins, Helvetica, sans-serif</i>), a sticky #000000 "
+            "header with responsive mobile navigation, and high-contrast inverted-hover buttons (<i>.btn-primary</i>: "
+            "#000000 fill / #FFFFFF text inverting to #FFFFFF fill / #000000 text with 1px #000000 border).",
             body,
         )
     )
-    ui_rows = [
-        [Paragraph("Route", th), Paragraph("Component", th), Paragraph("Key Capabilities", th)],
-        [Paragraph("/", td), Paragraph("HomePage", td), Paragraph("URL input + regex validation, Short/Detailed/Bullet Points pills, 7-language selector, 3-step loading tracker, inline ErrorBanner.", td)],
-        [Paragraph("/summary/:id", td), Paragraph("SummaryPage", td), Paragraph("Thumbnail &amp; metadata header, Copy Summary, Download .TXT &amp; .PDF buttons, Key Points, Main Takeaways box, clickable youtu.be/?t= timestamps.", td)],
-        [Paragraph("/ask &amp; /ask/:id", td), Paragraph("AskQuestionsPage", td), Paragraph("Video dropdown &amp; picker grid, suggested starter question chips, right-aligned user (#000000) &amp; left-aligned AI (#F2F2F2) chat bubbles.", td)],
-        [Paragraph("/history", td), Paragraph("HistoryPage", td), Paragraph("Live search filter, summary cards with thumbnails, View/Ask actions, and inline two-step Delete confirmation.", td)],
-        [Paragraph("/about", td), Paragraph("AboutHelpPage", td), Paragraph("4-step workflow guide, supported URL examples, caption/rate-limit notices, and privacy &amp; key-safety documentation.", td)],
-        [Paragraph("*", td), Paragraph("NotFoundPage", td), Paragraph("Monochrome 404 screen with direct Back to Home action.", td)],
+    palette_rows = [
+        [Paragraph("Token / Hex", th), Paragraph("Surface / Element Usage", th)],
+        [Paragraph("#000000 (Black)", td), Paragraph("Sticky top header, primary buttons, headings, active pills, user chat bubbles, error badges", td)],
+        [Paragraph("#FFFFFF (White)", td), Paragraph("Primary page background, button hover fills, secondary buttons, input fields", td)],
+        [Paragraph("#1A1A1A (Charcoal)", td), Paragraph("Body copy, summary paragraphs, key points, assistant chat text", td)],
+        [Paragraph("#6B6B6B (Gray)", td), Paragraph("Secondary metadata, input placeholders, helper hints, footer captions", td)],
+        [Paragraph("#D9D9D9 (Light Gray)", td), Paragraph("Card borders, section dividers, input outlines, PDF table gridlines", td)],
+        [Paragraph("#F2F2F2 (Off-White)", td), Paragraph("Result cards, Main Takeaways box, assistant chat bubbles, alert banner background", td)],
     ]
-    story.append(_styled_table(ui_rows, [1.1 * inch, 1.45 * inch, content_width - 2.55 * inch]))
+    story.append(_styled_table(palette_rows, [1.65 * inch, content_width - 1.65 * inch]))
+    story.append(Spacer(1, 6))
 
-    # 7. Security, Rate-Limit & Error Handling Strategy
-    story.append(Paragraph("7. Security, Rate-Limit & Error Handling Strategy", h1))
-    story.append(HRFlowable(width="100%", thickness=1, color=BLACK, spaceAfter=6))
+    ui_rows = [
+        [Paragraph("Route", th), Paragraph("Page Component", th), Paragraph("Key Features", th)],
+        [Paragraph("/", td), Paragraph("HomePage.jsx", td), Paragraph("YouTube URL input &amp; validation, Short/Detailed/Bullet Points pills, 7-language dropdown, collapsible manual transcript fallback, 3-step live progress, ErrorBanner.", td)],
+        [Paragraph("/summary/:id", td), Paragraph("SummaryPage.jsx", td), Paragraph("Video header card (thumbnail or monochrome fallback icon), Copy Summary with feedback, Download .TXT &amp; .PDF, Key Points, Main Takeaways, clickable youtu.be/?t= timestamps.", td)],
+        [Paragraph("/ask &amp; /ask/:id", td), Paragraph("AskQuestionsPage.jsx", td), Paragraph("Video selector dropdown &amp; picker grid, 4 suggested starter chips, right/left monochrome chat bubbles with auto-scroll.", td)],
+        [Paragraph("/history", td), Paragraph("HistoryPage.jsx", td), Paragraph("Search filter input, saved summary cards with metadata badges, View Summary / Ask Questions actions, two-step inline Delete confirmation.", td)],
+        [Paragraph("/about", td), Paragraph("AboutHelpPage.jsx", td), Paragraph("4-step pipeline overview (with 45,000-char / 600-overlap chunking documentation), supported URL formats, constraints, and privacy/API-safety guarantees.", td)],
+        [Paragraph("*", td), Paragraph("NotFoundPage.jsx", td), Paragraph("Clean monochrome 404 display with Back to Home action.", td)],
+    ]
+    story.append(_styled_table(ui_rows, [1.1 * inch, 1.55 * inch, content_width - 2.65 * inch]))
+
+    # 8. Security, Rate-Limit & Error Handling Strategy
+    story.append(Paragraph("8. Security, Rate-Limit & Error Handling Strategy", h1))
+    story.append(HRFlowable(width="100%", thickness=1, color=BLACK, spaceAfter=5))
     for sec_item in [
-        "<b>Secret Isolation:</b> GEMINI_API_KEY is stored solely in <i>backend/.env</i> (excluded from .gitignore and submission packaging). Frontend bundles contain zero API keys.",
-        "<b>Typed JSON Exceptions:</b> Custom <i>AppError</i> subclasses map deterministically to HTTP status codes: InvalidYouTubeURLError (400), SummaryNotFoundError / VideoUnavailableError (404), NoCaptionsError (422), GeminiRateLimitError (429), and GeminiServiceError (502).",
-        "<b>Retry &amp; Model Fallback:</b> Transient 429/503 responses retry with 1s and 2s exponential backoff before failing over across GEMINI_FALLBACK_MODELS.",
-        "<b>Safe XML &amp; JSON Sanitization:</b> Gemini responses pass through markdown-fence stripping and field sanitization; PDF generation XML-escapes dynamic strings prior to ReportLab rendering.",
+        "<b>Environment &amp; Secret Isolation:</b> <i>backend/app/config.py</i> resolves <i>Path(__file__).resolve().parents[1] / '.env'</i> locally and falls back cleanly to Render environment variables in production. Startup logs emit only boolean <i>api_key_configured</i>—never the secret value.",
+        "<b>Automated Leak Prevention:</b> <i>.gitignore</i> blocks <i>.env</i>, <i>*.db</i>, <i>.venv/</i>, and <i>node_modules/</i>; <i>package_submission.py</i> scans every byte inside the submission ZIP for forbidden files or Google key patterns (<i>AIza...</i>).",
+        "<b>Rate-Limit Pacing &amp; Model Fallback:</b> <i>gemini_service.py</i> skips invalid/unavailable models (400/404) immediately without wasting retries, retries 429/503 with bounded exponential backoff (1s, 2s) across the 5-model chain, spaces map-reduce calls by 2.5s, and surfaces clean HTTP 429 notices if all models exhaust.",
+        "<b>Timeout &amp; Resilience Guardrails:</b> IPv4 YouTube requests enforce (4s, 8s) timeouts; Gemini text calls enforce 45s and video URI calls 90s; the frontend enforces a 120s <i>AbortController</i> timeout and resets loading states inside a <i>finally</i> block; JSON responses strip markdown fences and decode via <i>raw_decode</i>; PDF text is XML-escaped and script-tokenized for Noto fonts.",
     ]:
         story.append(Paragraph(f"&#8226;&nbsp; {sec_item}", bullet))
 
-    # 8. Automated Test & Verification Summary
-    story.append(Paragraph("8. Automated Test & Verification Summary", h1))
-    story.append(HRFlowable(width="100%", thickness=1, color=BLACK, spaceAfter=6))
+    # 9. Testing & Verification Results
     test_rows = [
-        [Paragraph("Suite / Gate", th), Paragraph("Scope Covered", th), Paragraph("Verified Result", th)],
-        [Paragraph("test_youtube_service.py", td), Paragraph("5 URL formats, invalid URLs, oEmbed success/401/403/404/timeout fallback, manual-vs-auto English priority, IPv4 YouTubeNetworkError &amp; manual transcript normalization", td), Paragraph("31 / 31 PASSED", td)],
-        [Paragraph("test_gemini_service.py", td), Paragraph("Single-pass up to 45k chars, 100k+ char paced map-reduce, 404 skip, 429 fallback, auth error, native YouTube FileData summary &amp; Q&amp;A fallback", td), Paragraph("11 / 11 PASSED", td)],
-        [Paragraph("test_api_integration.py", td), Paragraph("Full lifecycle, manual_transcript fallback, Tier 1 -&gt; Tier 2 automatic failover (201), TXT/PDF export, delete -&gt; 404, and 400/404/422/429 errors", td), Paragraph("5 / 5 PASSED (47 total)", td)],
-        [Paragraph("Frontend &amp; Live E2E", td), Paragraph("Vite build, 120s timeout, monochrome audit, render.yaml &amp; vercel.json validation, live POST /api/summarize (201) + /ask (200) on real YouTube URL", td), Paragraph("PASSED (0 errors)", td)],
+        [Paragraph("Verification Check", th), Paragraph("Scope &amp; Evidence", th), Paragraph("Observed Result", th)],
+        [Paragraph("Backend Unit &amp; Integration (pytest)", td), Paragraph("test_youtube_service.py (31) + test_gemini_service.py (11) + test_export_service.py (6) + test_api_integration.py (5) covering 3-tier pipeline, chunking, retries, multilingual PDF/TXT export, and errors", td), Paragraph("53 / 53 PASSED", td)],
+        [Paragraph("Multilingual PDF Visual Check (pypdfium2)", td), Paragraph("Generated sample English, Hindi (Devanagari), Urdu (Naskh RTL), and Arabic (Naskh RTL) PDFs with mixed ASCII words, numbers, bullets &amp; timestamps; visually inspected rendered PNGs", td), Paragraph("PASSED (3 scripts OK)", td)],
+        [Paragraph("Frontend Production Build (vite build)", td), Paragraph("Vite production bundle (frontend/dist/) rebuilt cleanly after updating AboutHelpPage.jsx chunking parameters (45,000 chars, 600 overlap)", td), Paragraph("PASSED (0 errors)", td)],
+        [Paragraph("Submission ZIP &amp; Secret-Leak Audit", td), Paragraph("Verified PDF header/pages and scanned every archive entry inside AI_YouTube_Video_Summarizer_Project_v2/AI_YouTube_Video_Summarizer_Project.zip for secrets or excluded paths", td), Paragraph("PASSED (0 leaks)", td)],
+        [Paragraph("Live Site End-to-End Test (Task 8)", td), Paragraph("History, new short-video summary, follow-up Q&amp;A, .TXT download, and Urdu .PDF download against https://ai-youtube-video-summarizer-two.vercel.app/ &amp; Render API after redeploy", td), Paragraph("PENDING REDEPLOY", td)],
     ]
-    story.append(_styled_table(test_rows, [1.65 * inch, content_width - 2.9 * inch, 1.25 * inch]))
-
-    # 9. Step-by-Step Local Setup & Run Instructions
-    story.append(Paragraph("9. Step-by-Step Local Setup & Run Instructions", h1))
-    story.append(HRFlowable(width="100%", thickness=1, color=BLACK, spaceAfter=6))
-    story.append(Paragraph("1. Configure <b>backend/.env</b> using your free Google AI Studio API key:", h2))
     story.append(
-        Preformatted(
-            "Copy-Item backend\\.env.example backend\\.env\n"
-            "# Set GEMINI_API_KEY=<your_google_ai_studio_key> inside backend/.env",
-            code_style,
+        KeepTogether(
+            [
+                Paragraph("9. Testing & Verification Results", h1),
+                HRFlowable(width="100%", thickness=1, color=BLACK, spaceAfter=5),
+                _styled_table(test_rows, [1.75 * inch, content_width - 2.95 * inch, 1.2 * inch]),
+            ]
         )
     )
-    story.append(Paragraph("2. Start the FastAPI backend (Terminal 1):", h2))
+    story.append(Spacer(1, 4))
     story.append(
-        Preformatted(
-            "cd backend\n"
-            "python -m venv .venv\n"
-            ".\\.venv\\Scripts\\pip install -r requirements.txt\n"
-            ".\\.venv\\Scripts\\uvicorn app.main:app --reload --host 127.0.0.1 --port 8000",
-            code_style,
-        )
-    )
-    story.append(Paragraph("3. Start the React frontend (Terminal 2) and open http://localhost:5173:", h2))
-    story.append(
-        Preformatted(
-            "cd frontend\n"
-            "npm install\n"
-            "npm run dev -- --port 5173",
-            code_style,
+        Paragraph(
+            "<i>Note:</i> Backend pytest (53/53), Vite production build, multilingual Hindi/Urdu/Arabic PDF rendering, "
+            "and ZIP secret scanning were executed on the updated source tree. End-to-end live verification against "
+            "<i>https://ai-youtube-video-summarizer-two.vercel.app/</i> and <i>https://ai-youtube-video-summarizer-l66p.onrender.com</i> "
+            "is scheduled after GitHub push and cloud redeploy.",
+            caption,
         )
     )
 
-    doc.build(story, onFirstPage=_draw_page_chrome, onLaterPages=_draw_page_chrome)
+    # 10. Local Setup & Cloud Deployment Guide
+    story.append(Paragraph("10. Local Setup & Cloud Deployment Guide", h1))
+    story.append(HRFlowable(width="100%", thickness=1, color=BLACK, spaceAfter=5))
+    story.append(Paragraph("A. Local Windows PowerShell Setup (Using .env.example Placeholders)", h2))
+    code_box = Table(
+        [
+            [
+                Preformatted(
+                    "Copy-Item backend\\.env.example backend\\.env\n"
+                    "# Set GEMINI_API_KEY=your_free_google_ai_studio_key inside backend\\.env\n\n"
+                    "# Terminal 1 — FastAPI Backend (port 8000)\n"
+                    "cd backend\n"
+                    "python -m venv .venv\n"
+                    ".\\.venv\\Scripts\\pip install -r requirements.txt\n"
+                    ".\\.venv\\Scripts\\uvicorn app.main:app --reload --host 127.0.0.1 --port 8000\n\n"
+                    "# Terminal 2 — React Vite Frontend (port 5173)\n"
+                    "cd frontend\n"
+                    "npm install\n"
+                    "npm run dev -- --port 5173",
+                    code_style,
+                )
+            ]
+        ],
+        colWidths=[content_width],
+    )
+    code_box.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, -1), OFF_WHITE),
+                ("BOX", (0, 0), (-1, -1), 0.5, GRAY_BORDER),
+                ("LEFTPADDING", (0, 0), (-1, -1), 10),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+                ("TOPPADDING", (0, 0), (-1, -1), 8),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+            ]
+        )
+    )
+    story.append(code_box)
+    story.append(Spacer(1, 5))
+    story.append(Paragraph("B. Free Cloud Deployment (Render + Vercel + cron-job.org)", h2))
+    for deploy_step in [
+        "<b>1. Render Back-End:</b> Connect <i>github.com/shanali90/ai-youtube-video-summarizer</i> via <i>render.yaml</i> (Root: <i>backend</i>, Build: <i>pip install -r requirements.txt</i>, Start: <i>uvicorn app.main:app --host 0.0.0.0 --port $PORT</i>, Health: <i>/api/health</i>). Set <i>GEMINI_API_KEY</i> and <i>FRONTEND_ORIGINS=https://ai-youtube-video-summarizer-two.vercel.app</i> in Render Env Vars.",
+        "<b>2. Vercel Front-End:</b> Import the same GitHub repository with Root Directory set to <i>frontend</i> (<i>frontend/vercel.json</i> enables SPA routing for all 6 pages). Set <i>VITE_API_BASE_URL=https://ai-youtube-video-summarizer-l66p.onrender.com</i> and deploy to <i>https://ai-youtube-video-summarizer-two.vercel.app/</i>.",
+        "<b>3. Keep-Alive (cron-job.org):</b> Create a free 10-minute cron job (<i>*/10 * * * *</i>) requesting <i>https://ai-youtube-video-summarizer-l66p.onrender.com/api/health</i> so the Render free tier remains warm.",
+    ]:
+        story.append(Paragraph(f"&#8226;&nbsp; {deploy_step}", bullet))
+
+    doc.build(story, onFirstPage=draw_chrome, onLaterPages=draw_chrome)
+    return page_tracker["pages"]
 
 
 def _ignore_backend(directory: str, entries: list[str]) -> set[str]:
     ignored: set[str] = set()
     for name in entries:
         lower = name.lower()
-        if name in {".env", ".venv", "venv", "__pycache__", ".pytest_cache"}:
+        if lower in {
+            ".env",
+            ".venv",
+            "venv",
+            "__pycache__",
+            ".pytest_cache",
+            ".mypy_cache",
+            ".ruff_cache",
+            ".cache",
+            "coverage",
+            "htmlcov",
+            "credentials.json",
+            ".ds_store",
+            "thumbs.db",
+        }:
             ignored.add(name)
         elif lower.endswith((".db", ".sqlite", ".sqlite3", ".db-wal", ".db-shm", ".pyc")):
-            ignored.add(name)
-        elif lower == "credentials.json":
             ignored.add(name)
     return ignored
 
@@ -427,18 +590,30 @@ def _ignore_frontend(directory: str, entries: list[str]) -> set[str]:
     ignored: set[str] = set()
     for name in entries:
         lower = name.lower()
-        if name in {"node_modules", "dist", ".env"}:
+        if lower in {
+            "node_modules",
+            "dist",
+            ".env",
+            ".vite",
+            ".cache",
+            "coverage",
+            ".ds_store",
+            "thumbs.db",
+        }:
             ignored.add(name)
         elif lower.endswith(".local"):
             ignored.add(name)
     return ignored
 
 
-def assemble_submission_tree() -> None:
-    """Create clean AI_YouTube_Video_Summarizer_Project/Source_Code and PDF directories."""
-    if SUBMISSION_ROOT.exists():
-        shutil.rmtree(SUBMISSION_ROOT)
+def clean_v2_artifacts() -> None:
+    """Remove only the v2 staging directory before rebuilding from scratch (leaves existing PDF/ and root files intact)."""
+    if V2_ROOT.exists():
+        shutil.rmtree(V2_ROOT)
 
+
+def assemble_submission_tree() -> None:
+    """Create clean v2 AI_YouTube_Video_Summarizer_Project/Source_Code and PDF directories."""
     SOURCE_DEST.mkdir(parents=True, exist_ok=True)
     PDF_DEST_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -454,30 +629,43 @@ def assemble_submission_tree() -> None:
     )
     shutil.copy2(ROOT_DIR / "README.md", SOURCE_DEST / "README.md")
     shutil.copy2(ROOT_DIR / ".gitignore", SOURCE_DEST / ".gitignore")
+    shutil.copy2(Path(__file__).resolve(), SOURCE_DEST / "package_submission.py")
     render_yaml = ROOT_DIR / "render.yaml"
     if render_yaml.exists():
         shutil.copy2(render_yaml, SOURCE_DEST / "render.yaml")
 
+    if EXISTING_PDF_DIR.exists():
+        for item in EXISTING_PDF_DIR.iterdir():
+            if item.is_file() and item.name != PDF_FILENAME:
+                shutil.copy2(item, PDF_DEST_DIR / item.name)
+
 
 def build_submission_zip() -> None:
-    """Compress AI_YouTube_Video_Summarizer_Project/ into AI_YouTube_Video_Summarizer_Project.zip."""
-    if ZIP_PATH.exists():
-        ZIP_PATH.unlink()
-
+    """Compress v2 AI_YouTube_Video_Summarizer_Project/ into AI_YouTube_Video_Summarizer_Project_v2/AI_YouTube_Video_Summarizer_Project.zip."""
     with zipfile.ZipFile(ZIP_PATH, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for path in sorted(SUBMISSION_ROOT.rglob("*")):
             if path.is_file():
-                arcname = path.relative_to(ROOT_DIR).as_posix()
+                arcname = path.relative_to(V2_ROOT).as_posix()
                 zf.write(path, arcname=arcname)
 
 
-def run_secret_leak_audit() -> None:
-    """Verify ZIP archive contains zero forbidden paths, caches, DBs, or API key patterns."""
+def run_secret_leak_audit(rendered_pages: int) -> None:
+    """Verify PDF validity/page count and audit every ZIP entry for leaks or forbidden paths."""
     assert ZIP_PATH.exists() and ZIP_PATH.stat().st_size > 0, "Submission ZIP missing or empty."
+    assert PDF_PATH.exists() and PDF_PATH.stat().st_size > 0, "Documentation PDF missing or empty."
+
+    pdf_bytes = PDF_PATH.read_bytes()
+    assert pdf_bytes.startswith(b"%PDF"), "Documentation PDF does not start with %PDF header."
+    pdf_page_markers = len(re.findall(rb"/Type\s*/Page\b", pdf_bytes))
+    effective_pages = max(rendered_pages, pdf_page_markers)
+    assert effective_pages >= 4, f"Expected >= 4 PDF pages, got {effective_pages}."
 
     violations: list[str] = []
     expected_pdf_arc = f"{SUBMISSION_ROOT.name}/PDF/{PDF_FILENAME}"
+    expected_packager_arc = f"{SUBMISSION_ROOT.name}/Source_Code/package_submission.py"
     found_pdf = False
+    found_source = False
+    found_packager = False
     file_count = 0
 
     with zipfile.ZipFile(ZIP_PATH, "r") as zf:
@@ -486,6 +674,10 @@ def run_secret_leak_audit() -> None:
                 continue
             file_count += 1
             arc = info.filename
+            if arc.startswith(f"{SUBMISSION_ROOT.name}/Source_Code/"):
+                found_source = True
+            if arc == expected_packager_arc and info.file_size > 0:
+                found_packager = True
             if arc == expected_pdf_arc and info.file_size > 0:
                 found_pdf = True
 
@@ -494,7 +686,7 @@ def run_secret_leak_audit() -> None:
             lower_base = basename.lower()
 
             for seg in parts[:-1]:
-                if seg in FORBIDDEN_ZIP_DIRS:
+                if seg.lower() in FORBIDDEN_ZIP_DIRS:
                     violations.append(f"Forbidden directory '{seg}' in {arc}")
 
             if lower_base in FORBIDDEN_ZIP_FILES or (
@@ -506,26 +698,54 @@ def run_secret_leak_audit() -> None:
                 violations.append(f"Forbidden database file '{arc}'")
 
             raw_bytes = zf.read(info)
+            if arc == expected_pdf_arc:
+                assert raw_bytes.startswith(b"%PDF"), "Zipped PDF header invalid."
             if GOOGLE_KEY_PATTERN.search(raw_bytes):
                 violations.append(f"Potential Google API key pattern matched in '{arc}'")
 
+    assert found_source, "Source_Code/ missing inside ZIP."
+    assert found_packager, f"Expected package_submission.py missing inside ZIP: {expected_packager_arc}"
     assert found_pdf, f"Expected documentation PDF missing inside ZIP: {expected_pdf_arc}"
     if violations:
         for v in violations:
             print(f"AUDIT FAILURE: {v}", file=sys.stderr)
         raise SystemExit(1)
 
-    size_kb = ZIP_PATH.stat().st_size / 1024.0
-    print(f"PDF generated: {PDF_PATH} ({PDF_PATH.stat().st_size:,} bytes)")
-    print(f"ZIP archived:  {ZIP_PATH} ({size_kb:.1f} KB, {file_count} files)")
+    zip_kb = ZIP_PATH.stat().st_size / 1024.0
+    print(f"PDF Pages:     {effective_pages}")
+    print(f"PDF Size:      {PDF_PATH.stat().st_size:,} bytes ({PDF_PATH})")
+    print(f"ZIP Contents:  {file_count} files")
+    print(f"ZIP Size:      {zip_kb:.1f} KB ({ZIP_PATH.stat().st_size:,} bytes) ({ZIP_PATH})")
     print("AUDIT PASSED: 0 secrets leaked")
 
 
+def finalize_workspace_artifacts() -> None:
+    """Replace existing documentation PDF and delete ONLY old root ZIP after verified v2 checks."""
+    EXISTING_PDF_DIR.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(PDF_PATH, EXISTING_PDF_PATH)
+    assert EXISTING_PDF_PATH.exists() and EXISTING_PDF_PATH.read_bytes().startswith(b"%PDF")
+    print(f"Replaced documentation PDF: {EXISTING_PDF_PATH}")
+    if OLD_ROOT_ZIP.exists():
+        OLD_ROOT_ZIP.unlink()
+        print(f"Deleted old submission ZIP: {OLD_ROOT_ZIP}")
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Build & audit v2 submission package.")
+    parser.add_argument(
+        "--finalize",
+        action="store_true",
+        help="After passing audit, copy new PDF into root PDF/ and remove old root ZIP.",
+    )
+    args = parser.parse_args()
+
+    clean_v2_artifacts()
     assemble_submission_tree()
-    generate_documentation_pdf(PDF_PATH)
+    rendered_pages = generate_documentation_pdf(PDF_PATH)
     build_submission_zip()
-    run_secret_leak_audit()
+    run_secret_leak_audit(rendered_pages)
+    if args.finalize:
+        finalize_workspace_artifacts()
 
 
 if __name__ == "__main__":

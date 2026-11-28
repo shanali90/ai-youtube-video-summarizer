@@ -4,8 +4,8 @@ A full-stack, strictly monochrome (**#000000 – #FFFFFF – #F2F2F2**) web appl
 
 ## Architecture Overview
 
-- **Backend (`backend/`)**: FastAPI, Pydantic v2, SQLite (`sqlite3` with WAL mode and cascade foreign keys), `youtube-transcript-api` v1.x (with bounded connect/read timeouts), `google-genai` SDK (45s timeout, auto-skip on 404/400, fallback across `gemini-3.5-flash-lite` → `gemini-3.8-flash` → `gemini-3.6-flash` → `gemini-2.5-flash` → `gemini-2.0-flash`), and `reportlab` for PDF generation.
-- **Frontend (`frontend/`)**: React 18, Vite, React Router v6, Tailwind CSS, Lucide icons, `Inter` typography, 90-second `AbortController` timeout, and strict monochrome palette (`#000000`, `#FFFFFF`, `#1A1A1A`, `#6B6B6B`, `#D9D9D9`, `#F2F2F2`).
+- **Backend (`backend/`)**: FastAPI, Pydantic v2, SQLite (`sqlite3` with WAL mode and cascade foreign keys), `youtube-transcript-api` v1.x (with IPv4 adapter & bounded connect/read timeouts), `google-genai` SDK (45s/90s timeouts, auto-skip on 404/400, fallback across `gemini-3.5-flash-lite` → `gemini-3.8-flash` → `gemini-3.6-flash` → `gemini-2.5-flash` → `gemini-2.0-flash`), and `reportlab` + `uharfbuzz` + `python-bidi` with bundled Noto fonts for Latin, Hindi (Devanagari), Urdu, and Arabic PDF generation.
+- **Frontend (`frontend/`)**: React 18, Vite, React Router v6, Tailwind CSS, Lucide icons, `Inter` typography, 120-second `AbortController` timeout, and strict monochrome palette (`#000000`, `#FFFFFF`, `#1A1A1A`, `#6B6B6B`, `#D9D9D9`, `#F2F2F2`).
 
 ## 6-Page Frontend Route Map
 
@@ -74,22 +74,22 @@ Make sure `.gitignore` excludes `backend/.env`, `*.db`, `.venv/`, and `node_modu
    - `GEMINI_API_KEY` = your Google AI Studio key
    - `GEMINI_MODEL` = `gemini-3.5-flash-lite`
    - `GEMINI_FALLBACK_MODELS` = `gemini-3.8-flash,gemini-3.6-flash,gemini-2.5-flash`
-   - `FRONTEND_ORIGINS` = `https://your-app.vercel.app` (update after Step 3)
-4. Note your Render URL, e.g. `https://yt-summarizer-api.onrender.com`, and verify `/api/health` returns `{"status":"ok",...,"api_key_configured":true}`.
+   - `FRONTEND_ORIGINS` = `https://ai-youtube-video-summarizer-two.vercel.app/`
+4. Live Render URL: `https://ai-youtube-video-summarizer-l66p.onrender.com` — verify `/api/health` returns `{"status":"ok",...,"api_key_configured":true}`.
 
 ### Step 3: Deploy Front-End on Vercel Free Tier (or Render Static Site)
 1. Log into [Vercel](https://vercel.com) → **Add New Project** → import the same GitHub repository.
 2. Set **Root Directory** to `frontend` (`frontend/vercel.json` automatically configures SPA rewrites for all 6 routes).
 3. Add Environment Variable:
-   - `VITE_API_BASE_URL` = `https://yt-summarizer-api.onrender.com` (your Render Back-End URL, no trailing slash).
-4. Click **Deploy**, then copy your Vercel URL (e.g. `https://your-app.vercel.app`) into `FRONTEND_ORIGINS` on Render (optional, since `*.vercel.app` and `*.onrender.com` regex CORS is also pre-enabled).
+   - `VITE_API_BASE_URL` = `https://ai-youtube-video-summarizer-l66p.onrender.com` (your Render Back-End URL, no trailing slash).
+4. Click **Deploy**, then copy your Vercel URL (`https://ai-youtube-video-summarizer-two.vercel.app/`) into `FRONTEND_ORIGINS` on Render (optional, since `*.vercel.app` and `*.onrender.com` regex CORS is also pre-enabled).
 
 *(Alternative)*: Deploying via `render.yaml` Blueprint automatically creates both `yt-summarizer-api` and the `yt-summarizer-web` Render Static Site with `/* -> /index.html` rewrites.
 
 ### Step 4: Keep Render Awake with cron-job.org (Free)
 Render Free Web Services spin down after 15 minutes of inactivity. Prevent cold starts:
 1. Create a free account at [cron-job.org](https://cron-job.org).
-2. Create a cron job hitting `https://yt-summarizer-api.onrender.com/api/health` every **10 minutes** (`*/10 * * * *`).
+2. Create a cron job hitting `https://ai-youtube-video-summarizer-l66p.onrender.com/api/health` every **10 minutes** (`*/10 * * * *`).
 
 ---
 

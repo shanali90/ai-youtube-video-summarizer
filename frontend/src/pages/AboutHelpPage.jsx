@@ -18,7 +18,7 @@ const WORKFLOW_STEPS = [
     step: "03",
     title: "Map-Reduce Chunking",
     detail:
-      "Long transcripts exceeding 14,000 characters are automatically split on line boundaries with 500-character overlap, summarized per segment (Map), and merged (Reduce).",
+      "Long transcripts exceeding 45,000 characters are automatically split on line boundaries with 600-character overlap, summarized per segment (Map), and merged (Reduce).",
   },
   {
     step: "04",
