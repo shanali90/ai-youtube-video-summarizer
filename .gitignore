@@ -1,0 +1,35 @@
+# Environment & Secrets
+.env
+backend/.env
+frontend/.env
+*.local
+credentials.json
+
+# Databases
+*.db
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+node_modules/
+dist/
+
+# Packaging & Archives
+AI_YouTube_Video_Summarizer_Project/
+*.zip
+AI_YouTube_Video_Summarizer_Project_Documentation.pdf
+
+# OS / Editor
+.DS_Store
+Thumbs.db

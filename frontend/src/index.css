@@ -1,0 +1,35 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body {
+    background-color: #FFFFFF;
+    color: #1A1A1A;
+    font-family: "Inter", "Poppins", Helvetica, sans-serif;
+  }
+
+  ::selection {
+    background-color: #000000;
+    color: #FFFFFF;
+  }
+}
+
+@layer components {
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold bg-[#000000] text-[#FFFFFF] border border-[#000000] transition-colors duration-150 hover:bg-[#FFFFFF] hover:text-[#000000] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#000000] focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium bg-[#FFFFFF] text-[#000000] border border-[#000000] transition-colors duration-150 hover:bg-[#000000] hover:text-[#FFFFFF] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#000000] focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+
+  .card-mono {
+    @apply bg-[#F2F2F2] border border-[#D9D9D9] p-6;
+  }
+
+  .input-mono {
+    @apply w-full bg-[#FFFFFF] text-[#1A1A1A] placeholder-[#6B6B6B] border border-[#D9D9D9] px-4 py-3 text-sm transition-colors focus:outline-none focus:border-[#000000];
+  }
+}
